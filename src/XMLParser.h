@@ -5,6 +5,7 @@
 #include <string>
 #include <list>
 #include <stack>
+#include <vector>
 #include <functional>
 #include <memory>
 
@@ -54,6 +55,7 @@ namespace gnilk {
             explicit Tag(const std::string &_name);
             virtual ~Tag() = default;
 
+            // True if there is anything but whitespace in the content
             bool HasContent();
             std::string ToString();
 
@@ -64,11 +66,16 @@ namespace gnilk {
 
             const std::string &GetName() { return name; }
 
+            // All text directly inside this tag, exactly as written but with references decoded.
+            // Text on both sides of a child is joined - the position relative to the children is not kept.
             const std::string &GetContent() { return content; }
+            // Same as above but without leading/trailing whitespace
+            std::string GetTrimmedContent();
             void SetContent(std::string &_content) { content = _content; }
+            void AppendContent(const std::string &_content) { content += _content; }
 
             bool HasAttribute(const std::string &attrName);
-            const std::string &GetAttributeValue(const std::string &attrName, const std::string &defValue);
+            std::string GetAttributeValue(const std::string &attrName, const std::string &defValue);
             std::list<Attribute::Ref> &GetAttributes() { return attributes; }
 
             const std::list<Tag::Ref> &GetChildren() { return children; }
@@ -81,7 +88,7 @@ namespace gnilk {
 
             std::list<Attribute::Ref> attributes;
             std::list<Tag::Ref> children;
-            Tag::Ref parent;
+            std::weak_ptr<Tag> parent;      // the parent owns the child, not the other way around
         };
 
         typedef std::function<void(Tag::Ref tag, std::list<Attribute::Ref> &attributes)> OnTagDelegate;
@@ -122,6 +129,28 @@ namespace gnilk {
             virtual void ContentTag(Tag::Ref pTag, const std::string &content) = 0;
         };
 
+        // Describes why and where parsing failed
+        struct ParseError {
+            enum class kCode {
+                Ok,
+                ErrUnterminatedTag,
+                ErrUnterminatedAttribute,
+                ErrUnterminatedComment,
+                ErrUnterminatedCData,
+                ErrUnterminatedDocType,
+                ErrMissingEndTag,
+                ErrMaxDepth,
+            };
+
+            kCode code = kCode::Ok;
+            // Start of the offending item, first line/column is 1 and columns are counted in characters (not bytes)
+            size_t line = 0;
+            size_t column = 0;
+
+            // Formatted as 'line:column: reason'
+            std::string ToString() const;
+        };
+
         //
         // XMLParser, use CTOR or 'Load' function to parse a document
         // Either call the static function 'Load' or use CTOR+GetDocument to retrieve parse it...
@@ -135,10 +164,10 @@ namespace gnilk {
                 psTagAttributeName,
                 psTagAttributeValue,
                 psTagAttributeValueStart,
-                psTagContent,
                 psTagHeader,
                 psCommentStart,
                 psCommentConsume,
+                psCData,
                 psDocType,
             };
             // This is not used...
@@ -146,36 +175,50 @@ namespace gnilk {
                 pmStream,
                 pmDOMBuild,
             };
+            // A tag for which the end has not yet been seen
+            struct OpenTag {
+                Tag::Ref tag;
+                size_t idxStart;
+            };
             /////////
         public:
             XMLParser(const std::string &_data);
             XMLParser(const std::string &_data, IParseEvents *pEventHandler);
             std::unique_ptr<Document> GetDocument();
 
-            static std::unique_ptr<Document> Load(const std::string &_data, IParseEvents *pEventHandler = nullptr);
+            // Tells what went wrong when 'GetDocument' returns nullptr
+            const ParseError &GetError() const { return error; }
+
+            static std::unique_ptr<Document> Load(const std::string &_data, IParseEvents *pEventHandler = nullptr, ParseError *pOutError = nullptr);
         protected:
             void Initialize();
             bool DoParseData();
             void ChangeState(kParseState newState);
             Tag::Ref CreateTag(const std::string &name);
-            void EndTag(std::string tok);
-            void CommitTag(Tag::Ref pTag);
+            void EndTag(const std::string &tok);
+            void PopTag();
+            bool CommitTag(Tag::Ref pTag);
+            void CommitEmptyTag();
+            void CommitContent();
+            void SetError(ParseError::kCode code, size_t idxError);
+            void SetErrorFromState();
             void Rewind();
             int NextChar();
             int PeekNextChar();
-            void EnterNewState();
+            bool IsNext(const std::string &expected);
+            void SkipPast(const std::string &terminator);
         protected:
-            __inline void stateConsume(int c);
-            __inline void stateCommentStart(int c);
-            __inline void stateTagStart(int c);
-            __inline void stateEndTagStart(int c);
-            __inline void stateTagHeader(int c);
-            __inline void stateCommentConsume(int c);
-            __inline void stateAttributeName(int c);
-            __inline void stateAttributeValueStart(int c);
-            __inline void stateAttributeValue(int c);
-            __inline void stateTagContent(int c);
-            __inline void stateDTDDocTypeContent(int c);
+            void stateConsume(int c);
+            void stateCommentStart(int c);
+            void stateTagStart(int c);
+            void stateEndTagStart(int c);
+            void stateTagHeader(int c);
+            void stateCommentConsume(int c);
+            void stateCData(int c);
+            void stateAttributeName(int c);
+            void stateAttributeValueStart(int c);
+            void stateAttributeValue(int c);
+            void stateDTDDocTypeContent(int c);
         protected:
             // Global parsing stuff
             Tag::Ref tagCurrent = {};
@@ -188,13 +231,19 @@ namespace gnilk {
             kParseState state = {};
             kParseState stateAfterWhiteSpace = {};
             kParseMode parseMode = {};
-            std::stack<Tag::Ref> tagStack = {};
-            int idxCurrent = {};
-            const std::string &data;            // Set in CTOR
+            std::vector<OpenTag> tagStack = {};
+            size_t idxCurrent = {};
+            size_t idxTagStart = {};            // start of current markup, i.e. the '<'
+            size_t idxValueStart = {};          // start of current attribute value, i.e. the quote
+            const std::string data;             // Set in CTOR, a copy as the parser can outlive a temporary
             IParseEvents *pEventHandler = {};
             // parser variables
             std::string token = {};
             int valueQuoteTerminationCharacter = {};
+            bool isTagHeader = {};              // current tag is '<? ... ?>'
+            bool isDocTypeSubset = {};          // inside '[ ... ]' of the DOCTYPE
+            int docTypeQuote = {};              // terminating quote when inside a DOCTYPE literal, otherwise 0
+            ParseError error = {};
         };
 
 
@@ -203,31 +252,31 @@ namespace gnilk {
         private:
             static std::string whiteSpaces;
         public:
-            __inline static void trimRight(std::string &str, const std::string &trimChars = whiteSpaces) {
+            static void trimRight(std::string &str, const std::string &trimChars = whiteSpaces) {
                 std::string::size_type pos = str.find_last_not_of(trimChars);
                 str.erase(pos + 1);
             }
 
-            __inline static void trimLeft(std::string &str, const std::string &trimChars = whiteSpaces) {
+            static void trimLeft(std::string &str, const std::string &trimChars = whiteSpaces) {
                 std::string::size_type pos = str.find_first_not_of(trimChars);
                 str.erase(0, pos);
             }
 
-            __inline static std::string &trim(std::string &str, const std::string &trimChars = whiteSpaces) {
+            static std::string &trim(std::string &str, const std::string &trimChars = whiteSpaces) {
                 trimRight(str, trimChars);
                 trimLeft(str, trimChars);
                 return str;
             }
 
-            __inline static std::string toLower(std::string s) {
+            static std::string toLower(std::string s) {
                 std::string res = "";
                 for (size_t i = 0; i < s.length(); i++) {
-                    res += ((char) tolower(s.at(i)));
+                    res += ((char) tolower((unsigned char) s.at(i)));
                 }
                 return res;
             }
 
-            __inline static bool equalsIgnoreCase(std::string a, std::string b) {
+            static bool equalsIgnoreCase(std::string a, std::string b) {
                 std::string sa = toLower(a);
                 std::string sb = toLower(b);
                 return (sa == sb);

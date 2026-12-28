@@ -113,7 +113,7 @@ std::optional<int> XMLDecoder::ReadIntField(const std::string &name) {
     }
 
     if (tagStack.empty()) return {};
-    auto &attrib = tagStack.top()->GetAttributeValue(name,"");
+    auto attrib = tagStack.top()->GetAttributeValue(name,"");
     if (attrib.empty()) {
         return {};
     }
@@ -130,7 +130,7 @@ std::optional<float> XMLDecoder::ReadFloatField(const std::string &name) {
 }
 std::optional<std::string> XMLDecoder::ReadTextField(const std::string &name) {
     if (tagStack.empty()) return {};
-    auto &attrib = tagStack.top()->GetAttributeValue(name,"");
+    auto attrib = tagStack.top()->GetAttributeValue(name,"");
     if (attrib.empty()) {
         return {};
     }
