@@ -6,6 +6,7 @@
 
 #include "FileWriter.h"
 #include "XMLEncoder.h"
+#include "XMLParser.h"
 
 using namespace gnilk;
 
@@ -80,5 +81,51 @@ extern "C" int test_xmlencoder_feature(ITesting *t) {
 
     TR_ASSERT(t, encoder.IsFeatureSupported(IEncoder::kFeature::kSupportsAttributes));
 
+    return kTR_Pass;
+}
+
+namespace {
+    // Collects everything written in a string
+    class TestStringSink : public BaseWriter {
+    public:
+        int32_t Write(const void *data, size_t nbytes) override {
+            text.append(static_cast<const char *>(data), nbytes);
+            return static_cast<int32_t>(nbytes);
+        }
+    public:
+        std::string text;
+    };
+}
+
+// Anything written must be the same when read back
+extern "C" int test_xmlencoder_roundtrip(ITesting *t) {
+    const std::string value = " <a href=\"x\">'&amp;' & ]]> \t\r\n\xC3\xA5 ";
+    auto sink = std::make_shared<TestStringSink>();
+    XMLEncoder encoder(sink);
+
+    encoder.BeginObject("Root", {{"attr", value}});
+    encoder.SingleObject("Single", {{"attr", value}});
+    encoder.WriteTextField("Text", value);
+    encoder.EndObject();
+
+    auto doc = xml::XMLParser::Load(sink->text);
+    TR_ASSERT(t, doc != nullptr);
+    auto root = doc->GetRoot()->GetFirstChild("Root");
+    TR_ASSERT(t, root != nullptr);
+    TR_ASSERT(t, root->GetAttributeValue("attr", "") == value);
+    TR_ASSERT(t, root->GetFirstChild("Single") != nullptr);
+    TR_ASSERT(t, root->GetFirstChild("Single")->GetAttributeValue("attr", "") == value);
+    TR_ASSERT(t, root->GetFirstChild("Text") != nullptr);
+    TR_ASSERT(t, root->GetFirstChild("Text")->GetContent() == value);
+    return kTR_Pass;
+}
+
+// Checks the output itself, the round trip alone can't tell if both sides have the same fault
+extern "C" int test_xmlencoder_escape(ITesting *t) {
+    auto sink = std::make_shared<TestStringSink>();
+    XMLEncoder encoder(sink);
+    encoder.SingleObject("S", {{"v", "&<>\""}});
+    encoder.WriteTextField("T", "&<>\"");
+    TR_ASSERT(t, sink->text == "<S v=\"&amp;&lt;&gt;&quot;\"/><T>&amp;&lt;&gt;&quot;</T>");
     return kTR_Pass;
 }

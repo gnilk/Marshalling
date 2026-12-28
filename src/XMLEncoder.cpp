@@ -46,16 +46,34 @@ void XMLEncoder::BeginObject(const std::string &name) {
     fieldCount = 0;
 }
 
-static std::string attr_value(const EncoderObjectAttribute &attr) {
-    const int *pInt = std::get_if<int>(&attr.value);
-    if (pInt) {
-        return std::to_string(*pInt);
+// Escape everything with a special meaning in markup
+static std::string escape_text(const std::string &str) {
+    std::string out;
+    out.reserve(str.length());
+    for (auto ch : str) {
+        switch (ch) {
+            case '&' : out += "&amp;"; break;
+            case '<' : out += "&lt;"; break;
+            case '>' : out += "&gt;"; break;
+            case '"' : out += "&quot;"; break;
+            case '\r' : out += "&#13;"; break;   // a parser may turn this into a new line
+            default : out += ch; break;
+        }
     }
-    const double *pDouble = std::get_if<double>(&attr.value);
-    if (pDouble) {
-        return std::to_string(*pDouble);
+    return out;
+}
+
+// A parser replaces literal tabs and new lines in attributes with space
+static std::string escape_attribute(const std::string &str) {
+    std::string out;
+    for (auto ch : escape_text(str)) {
+        switch (ch) {
+            case '\t' : out += "&#9;"; break;
+            case '\n' : out += "&#10;"; break;
+            default : out += ch; break;
+        }
     }
-    return std::get<std::string>(attr.value);
+    return out;
 }
 
 // rvalue / lvalue wrappers - see 'Begin/Single'-ObjectImpl
@@ -80,7 +98,7 @@ void XMLEncoder::BeginObjectImpl(const std::string &name, const std::vector<Enco
     if (attributes.size() > 0) {
         for (auto &attr : attributes) {
             ss << xmlspace;
-            ss << attr.name << xmlequals << xmlquote << EncoderObjectAttribute::ToString(attr) << xmlquote;
+            ss << attr.name << xmlequals << xmlquote << escape_attribute(EncoderObjectAttribute::ToString(attr)) << xmlquote;
         }
     }
     ss << endtag << eol;
@@ -98,7 +116,7 @@ void XMLEncoder::SingleObjectImpl(const std::string &name, const std::vector<Enc
     if (attributes.size() > 0) {
         for (auto &attr : attributes) {
             ss << xmlspace;
-            ss << attr.name << xmlequals << xmlquote << attr_value(attr) << xmlquote;
+            ss << attr.name << xmlequals << xmlquote << escape_attribute(EncoderObjectAttribute::ToString(attr)) << xmlquote;
         }
     }
     ss << singleendtag << eol;
@@ -128,6 +146,6 @@ void XMLEncoder::WriteFloatField(const std::string &name, double value) {
     ss << spacing() << begintag << name << endtag << std::to_string(value) << beginendtag << name << endtag << eol;
 }
 void XMLEncoder::WriteTextField(const std::string &name, const std::string &value) {
-    ss << spacing() << begintag << name << endtag << value << beginendtag << name << endtag << eol;
+    ss << spacing() << begintag << name << endtag << escape_text(value) << beginendtag << name << endtag << eol;
 }
 

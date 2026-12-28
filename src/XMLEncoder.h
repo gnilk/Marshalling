@@ -51,7 +51,7 @@ namespace gnilk {
         StringWriter ss;
         std::vector<std::string> objectStack;
         std::vector<int> fieldStack;
-        int fieldCount;
+        int fieldCount = 0;
 
 
     };
