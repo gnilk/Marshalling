@@ -12,8 +12,40 @@ Quick start: look at the unmarshalling unit tests and or decoder tests.
 Add the subdirectory to your project and link with the library.
 Or just dump the src direction somewhere...
 
+There are two libraries, link with one of them:
+* `encdec::encdec`, everything
+* `marshalling::xml`, only the XML parser, decoder and encoder
+
+With CMake `FetchContent`:
+```cmake
+include(FetchContent)
+FetchContent_Declare(marshalling
+    GIT_REPOSITORY https://github.com/gnilk/Marshalling
+    GIT_TAG        <commit hash>)
+FetchContent_MakeAvailable(marshalling)
+target_link_libraries(your_target PRIVATE marshalling::xml)
+```
+
+The unit tests are only built when this is the top level project, use `MARSHALLING_BUILD_TESTS` to override.
+
 # Testing
 You need the test-runner (see: https://github.com/gnilk/testrunner) in order to run unit tests.
+Run them from the build directory: `trun ./libtst_encdec.dylib` (macOS) or `trun ./libtst_encdec.so` (Linux).
+
+# XML
+Strings are UTF-8. The predefined entities and numeric character references are decoded in both text and attributes,
+unknown or malformed references are kept as they are. A `DOCTYPE` is skipped, entities declared in it are not supported.
+
+`Tag::GetContent` returns the text exactly as written, use `Tag::GetTrimmedContent` to get rid of leading and trailing whitespace.
+
+If parsing fails you can get the reason and position:
+```c++
+xml::ParseError error;
+auto doc = xml::XMLParser::Load(data, nullptr, &error);
+if (doc == nullptr) {
+    printf("%s\n", error.ToString().c_str());      // line:column: reason
+}
+```
 
 # Serialization
 Serialization is easy enough to understand, you just need to implement `ISerialize` in your data class and it can be 
